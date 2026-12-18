@@ -5,6 +5,7 @@ import { ActionSheet, Button, Confirm, Page, Segmented, cx, inputCls, type Actio
 import { IconChevron, IconCopy, IconDots, IconEdit, IconPlus, IconSearch, IconTrash } from '../ui/icons';
 import { lastPerformed } from './Home';
 import { fmtRelative, fmtClock } from '../lib/util';
+import { WEEKDAYS_SHORT, programTemplates } from '../lib/program';
 import type { Muscle, Template } from '../types';
 import { MuscleChips, matchExercise } from './ExercisePicker';
 
@@ -37,10 +38,34 @@ function Routines() {
   const [menu, setMenu] = useState<Template | null>(null);
   const [confirmDel, setConfirmDel] = useState<Template | null>(null);
 
-  const sorted = useMemo(() => [...templates].sort((a, b) => {
+  const allPrograms = useStore((s) => s.data.programs);
+  const activeProgramId = useStore((s) => s.data.activeProgramId);
+  const [openProgs, setOpenProgs] = useState<Record<string, boolean>>({});
+  const programs = useMemo(() => [...allPrograms].sort((a, b) => (a.id === activeProgramId ? -1 : b.id === activeProgramId ? 1 : b.createdAt - a.createdAt)), [allPrograms, activeProgramId]);
+  const inProgram = new Set(allPrograms.flatMap((p) => p.templateIds));
+  const loose = useMemo(() => templates.filter((t) => !inProgram.has(t.id)).sort((a, b) => {
     const da = a.day ? DAY_ORDER.indexOf(a.day) : 99, db = b.day ? DAY_ORDER.indexOf(b.day) : 99;
     return da - db || a.createdAt - b.createdAt;
-  }), [templates]);
+  }), [templates, allPrograms]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const card = (t: Template, dayLabel: string) => {
+    const lp = lastPerformed(t.id, workouts);
+    return (
+      <div key={t.id} className="relative rounded-2xl bg-surface active:bg-raised">
+        <button className="block w-full p-4 pr-14 text-left" onClick={() => push({ kind: 'template', id: t.id })}>
+          {dayLabel && <div className="label text-accent">{dayLabel}</div>}
+          <div className="mt-0.5 font-display text-[21px] font-semibold leading-tight tracking-wide">{t.name}</div>
+          <div className="mt-1.5 line-clamp-2 text-[14px] leading-snug text-mute">
+            {t.exercises.map((e) => exMap.get(e.exerciseId)?.name.replace(/ \(.*\)| · .*/g, '')).join(', ') || 'No exercises yet'}
+          </div>
+          <div className="mt-2 text-[13px] text-mute">{t.exercises.length} exercises · {lp ? fmtRelative(lp) : 'Never done'}</div>
+        </button>
+        <button aria-label={`${t.name} options`} onClick={() => setMenu(t)} className="absolute right-3 top-3 grid h-10 w-10 place-items-center rounded-xl bg-accent/15 text-accent">
+          <IconDots size={20} />
+        </button>
+      </div>
+    );
+  };
 
   const actions: Action[] = menu ? [
     { label: 'Edit routine', icon: <IconEdit size={20} />, onClick: () => push({ kind: 'templateEdit', id: menu.id }) },
@@ -54,30 +79,38 @@ function Routines() {
         <Button onClick={() => push({ kind: 'templateEdit', id: null })}><span className="inline-flex items-center gap-1.5"><IconPlus size={18} /> New routine</span></Button>
         <Button variant="ghost" disabled={!!active} onClick={() => start(null)}>Empty workout</Button>
       </div>
-      <div className="mt-6 flex items-baseline justify-between">
-        <h2 className="font-display text-[22px] font-semibold tracking-wide">My routines</h2>
-        <span className="tnum text-[14px] text-mute">{templates.length}</span>
-      </div>
-      <div className="mt-3 flex flex-col gap-3">
-        {sorted.map((t) => {
-          const lp = lastPerformed(t.id, workouts);
-          return (
-            <div key={t.id} className="relative rounded-2xl bg-surface active:bg-raised">
-              <button className="block w-full p-4 pr-14 text-left" onClick={() => push({ kind: 'template', id: t.id })}>
-                {t.day && <div className="label text-accent">{t.day}</div>}
-                <div className="mt-0.5 font-display text-[21px] font-semibold leading-tight tracking-wide">{t.name}</div>
-                <div className="mt-1.5 line-clamp-2 text-[14px] leading-snug text-mute">
-                  {t.exercises.map((e) => exMap.get(e.exerciseId)?.name.replace(/ \(.*\)/, '')).join(', ') || 'No exercises yet'}
-                </div>
-                <div className="mt-2 text-[13px] text-mute">{t.exercises.length} exercises · {lp ? fmtRelative(lp) : 'Never done'}</div>
-              </button>
-              <button aria-label={`${t.name} options`} onClick={() => setMenu(t)} className="absolute right-3 top-3 grid h-10 w-10 place-items-center rounded-xl bg-accent/15 text-accent">
-                <IconDots size={20} />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+      {programs.map((p) => {
+        const isActive = p.id === activeProgramId;
+        const tpls = programTemplates(p, templates);
+        return (
+          <section key={p.id} className="mt-6">
+            <button onClick={() => push({ kind: 'program', id: p.id })} className="flex w-full items-center gap-2 text-left">
+              <div className="min-w-0 flex-1">
+                <div className={cx('label', isActive && 'text-done')}>{isActive ? 'Active programme' : 'Programme'}</div>
+                <h2 className="truncate font-display text-[22px] font-semibold leading-tight tracking-wide">{p.name}</h2>
+              </div>
+              <span className="tnum text-[14px] text-mute">{tpls.length}</span>
+              <IconChevron size={18} className="text-mute" />
+            </button>
+            {(isActive || openProgs[p.id]) ? (
+              <div className="mt-3 flex flex-col gap-3">
+                {tpls.map((t) => card(t, p.schedule.map((x, i) => (x === t.id ? WEEKDAYS_SHORT[i] : null)).filter(Boolean).join(' · ')))}
+              </div>
+            ) : (
+              <button onClick={() => setOpenProgs((o) => ({ ...o, [p.id]: true }))} className="mt-2 text-[14px] font-semibold text-accent">Show {tpls.length} routines</button>
+            )}
+          </section>
+        );
+      })}
+      {loose.length > 0 && (
+        <section className="mt-6">
+          <div className="flex items-baseline justify-between">
+            <h2 className="font-display text-[22px] font-semibold tracking-wide">{programs.length ? 'Other routines' : 'My routines'}</h2>
+            <span className="tnum text-[14px] text-mute">{loose.length}</span>
+          </div>
+          <div className="mt-3 flex flex-col gap-3">{loose.map((t) => card(t, t.day ?? ''))}</div>
+        </section>
+      )}
       <ActionSheet open={!!menu} onClose={() => setMenu(null)} title={menu?.name} actions={actions} />
       <Confirm open={!!confirmDel} onClose={() => setConfirmDel(null)} danger title="Delete routine?"
         body={`“${confirmDel?.name}” will be removed. Workouts you've already logged from it stay in your history.`}
@@ -144,7 +177,9 @@ export function TemplateDetail({ id }: { id: string }) {
                   <div className="truncate text-[16px] font-semibold">{ex?.name ?? 'Deleted exercise'}</div>
                   <div className="truncate text-[13px] text-mute">
                     {te.repMin === te.repMax ? te.repMin : `${te.repMin}–${te.repMax}`} {ex?.tracking === 'duration' ? 'sec' : 'reps'} · rest {fmtClock(te.restSec ?? defaultRest)}
+                    {te.rirMin != null ? ` · RIR ${te.rirMin}–${te.rirMax}` : ''}
                     {te.warmups ? ` · ${te.warmups} warm-up` : ''}{te.supersetId ? ' · superset' : ''}{te.notes ? ` · ${te.notes}` : ''}
+                    {te.alternatives?.length ? ` · swap: ${te.alternatives.map((a) => exMap.get(a)?.name ?? a).join(', ')}` : ''}
                   </div>
                 </div>
                 <IconChevron size={18} className="text-mute" />

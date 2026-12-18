@@ -1,6 +1,6 @@
 import type { Equipment, Exercise, Muscle, TrackingType } from '../types';
 
-type Row = [id: string, name: string, primary: Muscle[], secondary: Muscle[], eq: Equipment, tracking?: TrackingType];
+type Row = [id: string, name: string, primary: Muscle[], secondary: Muscle[], eq: Equipment, tracking?: TrackingType, gym?: string];
 
 const rows: Row[] = [
   // Program lifts
@@ -14,7 +14,7 @@ const rows: Row[] = [
   ['single-leg-press', 'Single-Leg Leg Press', ['Quads'], ['Glutes'], 'Machine'],
   ['leg-extension', 'Leg Extension (Machine)', ['Quads'], [], 'Machine'],
   ['calf-press-leg-press', 'Calf Press on Leg Press', ['Calves'], [], 'Machine'],
-  ['incline-smith-press', 'Incline Press (Smith/Machine)', ['Chest'], ['Front Delts', 'Triceps'], 'Smith Machine'],
+  ['incline-smith-press', 'Incline Press (Smith/Machine)', ['Upper Chest'], ['Chest', 'Front Delts', 'Triceps'], 'Smith Machine'],
   ['lat-pulldown', 'Lat Pulldown (Cable)', ['Lats'], ['Biceps', 'Back'], 'Cable'],
   ['face-pull', 'Face Pull (Cable)', ['Rear Delts'], ['Traps', 'Back'], 'Cable'],
   ['squat', 'Squat (Barbell)', ['Quads', 'Glutes'], ['Adductors', 'Lower Back'], 'Barbell'],
@@ -27,9 +27,9 @@ const rows: Row[] = [
   ['cable-crunch', 'Cable Ab Crunch', ['Abs'], [], 'Cable'],
 
   // Common library
-  ['incline-bench-press', 'Incline Bench Press (Barbell)', ['Chest'], ['Front Delts', 'Triceps'], 'Barbell'],
+  ['incline-bench-press', 'Incline Bench Press (Barbell)', ['Upper Chest'], ['Chest', 'Front Delts', 'Triceps'], 'Barbell'],
   ['db-bench-press', 'Bench Press (Dumbbell)', ['Chest'], ['Front Delts', 'Triceps'], 'Dumbbell'],
-  ['incline-db-press', 'Incline Press (Dumbbell)', ['Chest'], ['Front Delts', 'Triceps'], 'Dumbbell'],
+  ['incline-db-press', 'Incline Press (Dumbbell)', ['Upper Chest'], ['Chest', 'Front Delts', 'Triceps'], 'Dumbbell'],
   ['chest-press-machine', 'Chest Press (Machine)', ['Chest'], ['Front Delts', 'Triceps'], 'Machine'],
   ['pec-deck', 'Pec Deck (Machine)', ['Chest'], [], 'Machine'],
   ['cable-fly', 'Cable Fly', ['Chest'], [], 'Cable'],
@@ -68,8 +68,29 @@ const rows: Row[] = [
   ['ab-wheel', 'Ab Wheel Rollout', ['Abs'], [], 'Other', 'bodyweight'],
   ['russian-twist', 'Russian Twist', ['Obliques'], ['Abs'], 'Bodyweight', 'bodyweight'],
   ['treadmill', 'Treadmill', ['Cardio'], [], 'Machine', 'duration'],
+
+  // Added for WNBF 2027 programme
+  ['single-arm-lat-pulldown', 'Single-Arm Lat Pulldown (Cable)', ['Lats'], ['Biceps'], 'Cable'],
+  ['overhead-cable-tricep-rope', 'Overhead Cable Triceps Extension (Rope)', ['Triceps'], [], 'Cable'],
+  ['machine-lateral-raise', 'Lateral Raise (Machine)', ['Side Delts'], [], 'Machine'],
+  ['seated-calf-raise', 'Seated Calf Raise (Machine)', ['Calves'], [], 'Machine'],
+
+  // 1664 Gym machines — kept separate because their loads don't match other gyms' machines
+  ['1664-converging-incline-press', 'Converging Incline Chest Press · 1664', ['Upper Chest'], ['Chest', 'Front Delts', 'Triceps'], 'Machine', 'weight', '1664 Gym'],
+  ['1664-chest-supported-row', 'Chest-Supported Row (Machine) · 1664', ['Back', 'Lats'], ['Rear Delts', 'Biceps'], 'Machine', 'weight', '1664 Gym'],
+  ['1664-lat-pulldown', 'Lat Pulldown (Machine) · 1664', ['Lats'], ['Biceps', 'Back'], 'Machine', 'weight', '1664 Gym'],
+  ['1664-chest-press', 'Horizontal Chest Press · 1664', ['Chest'], ['Front Delts', 'Triceps'], 'Machine', 'weight', '1664 Gym'],
+  ['1664-shoulder-press', 'Shoulder Press (Machine) · 1664', ['Front Delts'], ['Side Delts', 'Triceps'], 'Machine', 'weight', '1664 Gym'],
+  ['1664-lateral-raise', 'Lateral Raise (Machine) · 1664', ['Side Delts'], [], 'Machine', 'weight', '1664 Gym'],
+  ['1664-reverse-pec-deck', 'Reverse Pec Deck · 1664', ['Rear Delts'], ['Traps'], 'Machine', 'weight', '1664 Gym'],
+  ['1664-standing-calf-raise', 'Standing Calf Raise (Machine) · 1664', ['Calves'], [], 'Machine', 'weight', '1664 Gym'],
+  ['1664-seated-calf-raise', 'Seated Calf Raise (Machine) · 1664', ['Calves'], [], 'Machine', 'weight', '1664 Gym'],
+  ['1664-ab-crunch', 'Abdominal Crunch (Machine) · 1664', ['Abs'], [], 'Machine', 'weight', '1664 Gym'],
 ];
 
-export const SEED_EXERCISES: Exercise[] = rows.map(([id, name, primary, secondary, equipment, tracking]) => ({
-  id, name, primary, secondary, equipment, tracking: tracking ?? 'weight', updatedAt: 0,
+/** Seed exercises whose muscles changed in a later version (applied only if the user never edited them). */
+export const MUSCLE_UPDATES = ['incline-smith-press', 'incline-bench-press', 'incline-db-press'];
+
+export const SEED_EXERCISES: Exercise[] = rows.map(([id, name, primary, secondary, equipment, tracking, gym]) => ({
+  id, name, primary, secondary, equipment, tracking: tracking ?? 'weight', ...(gym ? { gym } : {}), updatedAt: 0,
 }));

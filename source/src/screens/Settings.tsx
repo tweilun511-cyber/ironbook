@@ -159,7 +159,7 @@ export function Settings() {
         confirmLabel="Replace with backup"
         onConfirm={() => { if (pending) { replaceAll(pending); setBwText(pending.settings.bodyweight == null ? '' : String(pending.settings.bodyweight)); setImportOpen(false); setPaste(''); toast('Backup restored'); } }} />
       <Confirm open={confirmReset} onClose={() => setConfirmReset(false)} danger title="Erase everything?"
-        body="All workouts, routines and custom exercises on this device will be deleted and the five starter routines restored. This can't be undone without a backup."
+        body="All workouts, routines and custom exercises on this device will be deleted and the starter programmes restored. This can't be undone without a backup."
         confirmLabel="Erase all data" onConfirm={() => { resetAll(); setBwText(''); toast('All data erased'); }} />
     </div>
   );

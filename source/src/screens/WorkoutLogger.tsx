@@ -2,10 +2,11 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { makeSet, useExerciseMap, useStore } from '../store';
 import type { Exercise, Workout, WorkoutExercise, WorkoutSet } from '../types';
 import { previousFor, previousSet } from '../lib/stats';
+import { recommend, type Recommendation } from '../lib/progression';
 import { fmtClock, parseNum, uid } from '../lib/util';
 import { haptic, primeAudio, useNow } from '../lib/hooks';
 import { ActionSheet, Button, Sheet, Stepper, cx, inputCls, type Action } from '../ui/kit';
-import { IconCheck, IconDots, IconDown, IconLink, IconNote, IconPlus, IconTimer, IconTrash, IconUp } from '../ui/icons';
+import { IconCheck, IconCopy, IconDots, IconDown, IconLink, IconNote, IconPlus, IconTimer, IconTrash, IconUp } from '../ui/icons';
 import { ExercisePicker } from './ExercisePicker';
 import { ReorderOverlay, moveItem, useLongPress } from '../ui/reorder';
 import { useNav } from '../nav';
@@ -54,10 +55,10 @@ function prevLabel(s: WorkoutSet | undefined, ex: Exercise | undefined) {
 
 interface RowProps {
   set: WorkoutSet; index: number; number: number; ex: Exercise | undefined; prev: WorkoutSet | undefined; carryWeight: number | null;
-  showRir: boolean; target: string; uidKey: string;
+  showRir: boolean; target: string; uidKey: string; suggestWeight: number | null; suggestReps: string | null; rirTarget: string;
   onPatch: (p: Partial<WorkoutSet>) => void; onToggle: () => void; onMenu: () => void;
 }
-const SetRow = memo(function SetRow({ set, number, ex, prev, carryWeight, showRir, target, uidKey, onPatch, onToggle, onMenu }: RowProps) {
+const SetRow = memo(function SetRow({ set, number, ex, prev, carryWeight, showRir, target, uidKey, suggestWeight, suggestReps, rirTarget, onPatch, onToggle, onMenu }: RowProps) {
   const isDur = ex?.tracking === 'duration';
   const isBw = ex?.tracking === 'bodyweight';
   return (
@@ -76,15 +77,15 @@ const SetRow = memo(function SetRow({ set, number, ex, prev, carryWeight, showRi
       </button>
       {!isDur && (
         <NumInput id={`w-${uidKey}-${set.id}`} ariaLabel="Weight in kg" mode="decimal" value={set.weight} done={set.done}
-          placeholder={prev?.weight != null ? String(prev.weight) : carryWeight != null ? String(carryWeight) : isBw ? '0' : ''}
+          placeholder={suggestWeight != null ? String(suggestWeight) : prev?.weight != null ? String(prev.weight) : carryWeight != null ? String(carryWeight) : isBw ? '0' : ''}
           onChange={(n) => onPatch({ weight: n })} />
       )}
       <NumInput id={`r-${uidKey}-${set.id}`} ariaLabel={isDur ? 'Seconds' : 'Reps'} mode="numeric" value={set.reps} done={set.done}
-        placeholder={prev?.reps != null ? String(prev.reps) : target}
+        placeholder={suggestReps ?? (prev?.reps != null ? String(prev.reps) : target)}
         onChange={(n) => onPatch({ reps: n == null ? null : Math.round(n) })} />
       {showRir && (
         <NumInput id={`i-${uidKey}-${set.id}`} ariaLabel="Reps in reserve" mode="numeric" value={set.rir} done={set.done}
-          placeholder={prev?.rir != null ? String(prev.rir) : '–'} className="text-[15px]"
+          placeholder={set.type === 'warmup' ? '–' : rirTarget} className="text-[15px]"
           onChange={(n) => onPatch({ rir: n == null ? null : Math.min(10, Math.round(n)) })} />
       )}
       <button onClick={onToggle} aria-label={set.done ? 'Mark set not done' : 'Complete set'} aria-pressed={set.done}
@@ -121,6 +122,20 @@ export function WorkoutLogger({ workout, mode, onChange, header, footer }: {
     return m;
   }, [workout.exercises, workouts, workout.id, workout.startedAt, mode]);
 
+  const recMap = useMemo(() => {
+    const m = new Map<string, Recommendation>();
+    for (const we of workout.exercises) {
+      m.set(we.uid, recommend(we, exMap.get(we.exerciseId), workouts, { before: mode === 'edit' ? workout.startedAt : undefined, excludeId: workout.id }));
+    }
+    return m;
+  }, [workout.exercises, workouts, exMap, mode, workout.startedAt, workout.id]);
+
+  /** Load to pre-fill for a working set when the recommendation changes it. */
+  const suggestedLoad = (we: WorkoutExercise, s: WorkoutSet) => {
+    const r = recMap.get(we.uid);
+    return s.type === 'normal' && r && (r.status === 'increase' || r.status === 'reduce') ? r.weight : null;
+  };
+
   const ssColor = useMemo(() => {
     const ids = [...new Set(workout.exercises.map((e) => e.supersetId).filter(Boolean))] as string[];
     return new Map(ids.map((id, i) => [id, SS_COLORS[i % SS_COLORS.length]]));
@@ -141,8 +156,10 @@ export function WorkoutLogger({ workout, mode, onChange, header, footer }: {
     const ex = exMap.get(we.exerciseId);
     if (s.done) { patchSet(ei, si, { done: false }); return; }
     const prev = previousSet(prevMap.get(we.exerciseId), we.sets, si);
-    const weight = s.weight ?? prev?.weight ?? carryWeight(we.sets, si);
-    const reps = s.reps ?? prev?.reps ?? null;
+    const sugg = suggestedLoad(we, s);
+    const weight = s.weight ?? sugg ?? prev?.weight ?? carryWeight(we.sets, si);
+    // After a load change, last session's reps aren't a valid guess: require them.
+    const reps = s.reps ?? (sugg != null ? null : prev?.reps ?? null);
     if (reps == null) { toast(ex?.tracking === 'duration' ? 'Enter the seconds first' : 'Enter reps first'); document.getElementById(`r-${we.uid}-${s.id}`)?.focus(); return; }
     if (ex?.tracking === 'weight' && weight == null) { toast('Enter the weight first'); document.getElementById(`w-${we.uid}-${s.id}`)?.focus(); return; }
     const rir = s.rir ?? null;
@@ -214,6 +231,20 @@ export function WorkoutLogger({ workout, mode, onChange, header, footer }: {
     }) });
     if (ei > 0) actions.push({ label: 'Move up', icon: <IconUp size={20} />, onClick: () => onChange((w) => moveItem(w.exercises, ei, ei - 1)) });
     if (next) actions.push({ label: 'Move down', icon: <IconDown size={20} />, onClick: () => onChange((w) => moveItem(w.exercises, ei, ei + 1)) });
+    for (const altId of we.alternatives ?? []) {
+      const alt = exMap.get(altId);
+      if (!alt) continue;
+      actions.push({
+        label: `Swap to ${alt.name}`, icon: <IconCopy size={20} />,
+        onClick: () => onChange((w) => {
+          const e = w.exercises[ei];
+          // History stays with each exercise id; keep the old one as a swap-back option.
+          e.alternatives = [e.exerciseId, ...(e.alternatives ?? []).filter((x) => x !== altId)];
+          e.exerciseId = altId;
+          e.sets.forEach((st) => { st.done = false; st.weight = null; st.reps = null; st.rir = null; });
+        }),
+      });
+    }
     actions.push({ label: 'Replace exercise', onClick: () => setPicker({ replace: we.uid }) });
     actions.push({ label: 'Remove exercise', danger: true, icon: <IconTrash size={20} />, onClick: () => onChange((w) => { w.exercises.splice(ei, 1); }) });
     setMenu({ title: ex?.name ?? 'Exercise', actions });
@@ -234,6 +265,7 @@ export function WorkoutLogger({ workout, mode, onChange, header, footer }: {
           let n = 0;
           const isDur = ex?.tracking === 'duration';
           const doneCount = we.sets.filter((s) => s.done).length;
+          const rec = recMap.get(we.uid);
           return (
             <section key={we.uid} className={cx('relative', ssPrev && '-mt-4')} style={color ? { paddingLeft: 10 } : undefined}>
               {color && <div className="absolute bottom-0 left-0 top-1 w-[3px] rounded-full" style={{ background: `rgb(${color})` }} />}
@@ -243,6 +275,7 @@ export function WorkoutLogger({ workout, mode, onChange, header, footer }: {
                   <h3 className="font-display text-[21px] font-semibold leading-tight tracking-wide text-accent">{ex?.name ?? 'Deleted exercise'}</h3>
                   <div className="mt-0.5 text-[13px] text-mute">
                     {target && <>Target {we.sets.filter((s) => s.type === 'normal').length} × {target}{isDur ? 's' : ''} · </>}
+                    {rec && rec.status !== 'none' && <>RIR {rec.rirMin}–{rec.rirMax}{rec.kind === 'isolation' ? ' (last set 0–1 ok)' : ''} · </>}
                     Rest {fmtClock(we.restSec ?? settings.defaultRestSec)}
                     {doneCount > 0 && <> · <span className="text-done">{doneCount}/{we.sets.length} done</span></>}
                   </div>
@@ -251,6 +284,7 @@ export function WorkoutLogger({ workout, mode, onChange, header, footer }: {
                   <IconDots size={20} />
                 </button>
               </div>
+              {rec && rec.status !== 'none' && <RecChip rec={rec} />}
               {ex?.notes && <div className="mt-1.5 text-[13px] italic text-mute">{ex.notes}</div>}
               {(we.notes != null && we.notes !== '') || notesOpen[we.uid] ? (
                 <textarea id={`note-${we.uid}`} value={we.notes ?? ''} placeholder="Note for this session"
@@ -271,7 +305,11 @@ export function WorkoutLogger({ workout, mode, onChange, header, footer }: {
                   if (s.type === 'normal') n += 1;
                   return (
                     <SetRow key={s.id} set={s} index={si} number={n} ex={ex} uidKey={we.uid}
-                      prev={previousSet(prevEx, we.sets, si)} carryWeight={carryWeight(we.sets, si)} showRir={settings.showRir} target={target}
+                      prev={previousSet(prevEx, we.sets, si)} carryWeight={carryWeight(we.sets, si)}
+                      suggestWeight={suggestedLoad(we, s)}
+                      suggestReps={suggestedLoad(we, s) != null && rec ? String(rec.repMin) : null}
+                      rirTarget={rec && rec.status !== 'none' ? `${rec.rirMin}-${rec.rirMax}` : '–'}
+                      showRir={settings.showRir} target={target}
                       onPatch={(p) => patchSet(ei, si, p)} onToggle={() => toggleSet(ei, si)} onMenu={() => setMenuFor(ei, si)} />
                   );
                 })}
@@ -333,4 +371,21 @@ export function WorkoutLogger({ workout, mode, onChange, header, footer }: {
 export function Elapsed({ since, className }: { since: number; className?: string }) {
   const now = useNow(1000);
   return <span className={cx('tnum', className)}>{fmtClock((now - since) / 1000)}</span>;
+}
+
+const REC_STYLE: Record<string, string> = {
+  increase: 'bg-done/15 text-done',
+  hold: 'bg-raised text-fg',
+  hard: 'bg-warm/15 text-warm',
+  reduce: 'bg-warm/15 text-warm',
+  new: 'bg-raised text-mute',
+};
+
+function RecChip({ rec }: { rec: Recommendation }) {
+  return (
+    <div className={cx('mt-2 rounded-xl px-3 py-2', REC_STYLE[rec.status] ?? 'bg-raised')} data-testid="rec">
+      <div className="text-[14px] font-semibold">{rec.status === 'increase' ? '▲ ' : rec.status === 'reduce' ? '▼ ' : ''}{rec.headline}</div>
+      <div className="text-[12.5px] leading-snug opacity-80">{rec.detail}</div>
+    </div>
+  );
 }

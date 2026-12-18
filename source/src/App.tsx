@@ -6,6 +6,7 @@ import { IconCalendar, IconChart, IconDumbbell, IconGear, IconHome } from './ui/
 import { Home } from './screens/Home';
 import { TemplateDetail, Workouts } from './screens/Workouts';
 import { TemplateEditor } from './screens/TemplateEditor';
+import { ProgramDetail } from './screens/ProgramDetail';
 import { ExerciseDetail, ExerciseEditPage } from './screens/ExerciseDetail';
 import { History, WorkoutDetail, WorkoutEdit } from './screens/History';
 import { Progress } from './screens/Progress';
@@ -23,6 +24,7 @@ const TABS: { id: Tab; label: string; Icon: typeof IconHome }[] = [
 
 function renderScreen(s: Screen) {
   switch (s.kind) {
+    case 'program': return <ProgramDetail id={s.id} />;
     case 'template': return <TemplateDetail id={s.id} />;
     case 'templateEdit': return <TemplateEditor id={s.id} />;
     case 'exercise': return <ExerciseDetail id={s.id} />;

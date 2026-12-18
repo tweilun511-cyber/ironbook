@@ -46,3 +46,12 @@ All reads/writes go through `Repository`. To add sync, implement a `CloudReposit
 - **Volume**: load × reps for completed working sets (warm-ups excluded).
 - **Hard set**: completed working set with RIR ≤ 3, or with no RIR logged. Primary muscle counts 1, secondary ½.
 - **PR**: a set that beats every earlier workout for that exercise on e1RM, heaviest load, single-set volume, or reps (reps only for bodyweight/duration). A first-ever session is a baseline, not a PR.
+
+## Programmes (v2)
+
+- `Program` groups routines, holds a weekly schedule (Mon–Sun → routine or rest), a rotation order, priority muscles and an optional event date (left empty until confirmed).
+- One programme is active; Home and adherence follow its schedule. Older routines were wrapped into "Original 5-Day Split" on upgrade, so nothing was removed.
+- Routine slots carry a lift kind (heavy / machine / isolation) with an RIR target and rest, plus optional swap exercises. History stays per exercise id, so swapping never merges or loses data.
+- **Double progression** (`lib/progression.ts`): once every working set reaches the top of the rep range at or above the target RIR, the next session suggests the next load step (DB +2 kg, upper barbell/machine +2.5 kg, lower body +5 kg). Isolation lifts may take the last set to 0–1 RIR. Two sessions below the range suggest a ~5% back-off.
+- 1664 Gym machines use their own exercise ids, so their loads aren't compared with other gyms' machines.
+- Data upgrades run once (`data.seeds`) and never touch logged workouts.

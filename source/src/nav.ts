@@ -3,6 +3,7 @@ import { create } from 'zustand';
 export type Tab = 'home' | 'workouts' | 'history' | 'progress' | 'settings';
 
 export type Screen =
+  | { kind: 'program'; id: string }
   | { kind: 'template'; id: string }
   | { kind: 'templateEdit'; id: string | null }
   | { kind: 'exercise'; id: string }

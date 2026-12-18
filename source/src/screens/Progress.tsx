@@ -3,19 +3,22 @@ import { useExerciseMap, useStore } from '../store';
 import { useNav } from '../nav';
 import { Segmented, cx, inputCls } from '../ui/kit';
 import { BarChart, LineChart } from '../ui/charts';
-import { IconBack, IconChevron, IconTrophy } from '../ui/icons';
-import { PR_LABEL, exerciseSeries, formatSet, hardSetsByMuscle, prsForWorkout, workoutVolume, type ExPoint } from '../lib/stats';
+import { IconTrophy } from '../ui/icons';
+import { PR_LABEL, exerciseSeries, formatSet, prsForWorkout, workoutDuration, workoutVolume, type ExPoint } from '../lib/stats';
+import { keyLifts } from '../lib/program';
+import { WeeklyReport } from './WeeklyReport';
 import { DAY_MS, addDays, fmtDate, fmtNum, startOfWeek } from '../lib/util';
-import type { Muscle, Workout } from '../types';
+import type { Workout } from '../types';
 
 type Range = '4w' | '3m' | '6m' | '1y' | 'all';
 const RANGE_DAYS: Record<Range, number> = { '4w': 28, '3m': 91, '6m': 182, '1y': 365, all: 0 };
-const BIG4 = [
+const FALLBACK_LIFTS = [
   { id: 'bench-press', label: 'Bench' },
   { id: 'squat', label: 'Squat' },
   { id: 'deadlift', label: 'Deadlift' },
   { id: 'shoulder-press', label: 'Shoulder press' },
 ];
+const shortName = (n: string) => n.replace(/ \((Barbell|Dumbbell|Machine|Cable)\)/, '').replace(/ · .*/, '');
 
 function rangeStart(r: Range, workouts: Workout[], now: number) {
   if (r === 'all') return workouts.length ? Math.min(...workouts.map((w) => w.startedAt)) : now - 28 * DAY_MS;
@@ -55,6 +58,12 @@ export function Progress() {
   const bw = useStore((s) => s.data.settings.bodyweight);
   const exMap = useExerciseMap();
   const push = useNav((s) => s.push);
+  const program = useStore((s) => s.data.programs.find((p) => p.id === s.data.activeProgramId));
+  const templates = useStore((s) => s.data.templates);
+  const BIG4 = useMemo(() => {
+    const ids = keyLifts(program, templates).filter((id) => exMap.has(id));
+    return ids.length ? ids.map((id) => ({ id, label: shortName(exMap.get(id)!.name) })) : FALLBACK_LIFTS;
+  }, [program, templates, exMap]);
   const [range, setRange] = useState<Range>('3m');
   const [compare, setCompare] = useState(true);
   const [exId, setExId] = useState(() => {
@@ -65,7 +74,6 @@ export function Progress() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'bench-press';
   });
   const [metric, setMetric] = useState<'e1rm' | 'best' | 'volume'>('e1rm');
-  const [weekOffset, setWeekOffset] = useState(0);
 
   const now = Date.now();
   const from = rangeStart(range, workouts, now);
@@ -82,7 +90,7 @@ export function Progress() {
     const m = new Map<string, ExPoint[]>();
     [...new Set([...BIG4.map((b) => b.id), exId])].forEach((id) => m.set(id, exerciseSeries(id, workouts, exMap, bw)));
     return m;
-  }, [workouts, exMap, bw, exId]);
+  }, [workouts, exMap, bw, exId, BIG4]);
 
   const allPrs = useMemo(() => {
     const out: { w: Workout; setId: string; exerciseId: string; kinds: string[] }[] = [];
@@ -101,12 +109,12 @@ export function Progress() {
   // Buckets: weekly up to 6 months, monthly beyond.
   const monthly = range === '1y' || (range === 'all' && span > 200 * DAY_MS);
   const buckets = useMemo(() => {
-    const list: { start: number; end: number; label: string; vol: number; n: number }[] = [];
+    const list: { start: number; end: number; label: string; vol: number; n: number; mins: number }[] = [];
     if (monthly) {
       const d = new Date(from); d.setDate(1); d.setHours(0, 0, 0, 0);
       while (d.getTime() <= now) {
         const s = d.getTime(); const e = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
-        list.push({ start: s, end: e, label: fmtDate(s, { month: 'narrow' }), vol: 0, n: 0 });
+        list.push({ start: s, end: e, label: fmtDate(s, { month: 'narrow' }), vol: 0, n: 0, mins: 0 });
         d.setMonth(d.getMonth() + 1);
       }
     } else {
@@ -114,26 +122,15 @@ export function Progress() {
       const tw = startOfWeek(now);
       for (let i = weeks - 1; i >= 0; i--) {
         const s = addDays(tw, -7 * i);
-        list.push({ start: s, end: addDays(s, 7), label: fmtDate(s, { day: 'numeric', month: 'numeric' }), vol: 0, n: 0 });
+        list.push({ start: s, end: addDays(s, 7), label: fmtDate(s, { day: 'numeric', month: 'numeric' }), vol: 0, n: 0, mins: 0 });
       }
     }
     for (const w of workouts) {
       const b = list.find((x) => w.startedAt >= x.start && w.startedAt < x.end);
-      if (b) { b.vol += workoutVolume(w, exMap, bw); b.n += 1; }
+      if (b) { b.vol += workoutVolume(w, exMap, bw); b.n += 1; b.mins += workoutDuration(w) / 60000; }
     }
     return list;
   }, [workouts, from, now, span, monthly, exMap, bw]);
-
-  const weekStart = addDays(startOfWeek(now), -7 * weekOffset);
-  const muscleSets = useMemo(() => hardSetsByMuscle(workouts, weekStart, addDays(weekStart, 7), exMap), [workouts, weekStart, exMap]);
-  const muscleAvg = useMemo(() => {
-    const m = hardSetsByMuscle(workouts, addDays(weekStart, -28), weekStart, exMap);
-    m.forEach((v, k) => m.set(k, v / 4));
-    return m;
-  }, [workouts, weekStart, exMap]);
-  const muscles = ([...new Set([...muscleSets.keys(), ...muscleAvg.keys()])] as Muscle[])
-    .sort((a, b) => (muscleSets.get(b) ?? 0) - (muscleSets.get(a) ?? 0) || (muscleAvg.get(b) ?? 0) - (muscleAvg.get(a) ?? 0));
-  const maxSets = Math.max(20, ...muscles.map((m) => Math.max(muscleSets.get(m) ?? 0, muscleAvg.get(m) ?? 0)));
 
   const exOptions = [...new Set([...BIG4.map((b) => b.id), ...usedIds])].filter((id) => exMap.has(id));
   const rangePrs = allPrs.filter((p) => p.w.startedAt >= from);
@@ -141,6 +138,8 @@ export function Progress() {
   return (
     <div className="gutter pb-8 pt-4">
       <h1 className="font-display text-[34px] font-bold leading-none tracking-wide">Progress</h1>
+      <WeeklyReport />
+      <h2 className="mt-10 font-display text-[26px] font-bold tracking-wide">Trends</h2>
       <Segmented className="mt-4" value={range} onChange={setRange} options={[
         { value: '4w', label: '4W' }, { value: '3m', label: '3M' }, { value: '6m', label: '6M' }, { value: '1y', label: '1Y' }, { value: 'all', label: 'All' },
       ]} />
@@ -216,39 +215,10 @@ export function Progress() {
       </section>
 
       <section className="mt-8">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-[22px] font-semibold tracking-wide">Hard sets per muscle</h2>
-        </div>
+        <h2 className="font-display text-[22px] font-semibold tracking-wide">Workout duration</h2>
         <div className="mt-3 rounded-2xl bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <button aria-label="Previous week" onClick={() => setWeekOffset((w) => w + 1)} className="grid h-10 w-10 place-items-center rounded-lg bg-raised"><IconBack size={18} /></button>
-            <div className="text-center">
-              <div className="text-[15px] font-semibold">{weekOffset === 0 ? 'This week' : weekOffset === 1 ? 'Last week' : `Week of ${fmtDate(weekStart, { day: 'numeric', month: 'short' })}`}</div>
-              <div className="text-[12px] text-mute">{fmtDate(weekStart, { day: 'numeric', month: 'short' })} – {fmtDate(addDays(weekStart, 6), { day: 'numeric', month: 'short' })}</div>
-            </div>
-            <button aria-label="Next week" disabled={weekOffset === 0} onClick={() => setWeekOffset((w) => Math.max(0, w - 1))} className="grid h-10 w-10 place-items-center rounded-lg bg-raised disabled:opacity-30"><IconChevron size={18} /></button>
-          </div>
-          <div className="mt-4 flex flex-col gap-2.5">
-            {muscles.map((m) => {
-              const v = muscleSets.get(m) ?? 0;
-              const a = muscleAvg.get(m) ?? 0;
-              return (
-                <div key={m} className="grid grid-cols-[92px_1fr_36px] items-center gap-2">
-                  <div className="truncate text-[13px] font-semibold">{m}</div>
-                  <div className="relative h-5 rounded-md bg-raised">
-                    <div className="absolute inset-y-0 rounded-md bg-accent/10" style={{ left: `${(10 / maxSets) * 100}%`, width: `${(10 / maxSets) * 100}%` }} />
-                    <div className="absolute inset-y-0 left-0 rounded-md bg-accent" style={{ width: `${(v / maxSets) * 100}%` }} />
-                    {a > 0 && <div className="absolute inset-y-[-3px] w-[2px] rounded bg-fg/70" style={{ left: `calc(${(a / maxSets) * 100}% - 1px)` }} title={`4-week average ${fmtNum(a)}`} />}
-                  </div>
-                  <div className="tnum text-right text-[14px] font-semibold">{fmtNum(v)}</div>
-                </div>
-              );
-            })}
-            {muscles.length === 0 && <div className="py-4 text-center text-[14px] text-mute">No hard sets logged this week.</div>}
-          </div>
-          <div className="mt-4 text-[12px] leading-relaxed text-mute">
-            Counts completed working sets with RIR ≤ 3 (or no RIR logged). Primary muscle = 1 set, secondary = ½. Shaded band marks 10–20 sets; the tick is your previous 4-week average.
-          </div>
+          <div className="mb-1 text-[13px] text-mute">Average minutes per session, by {monthly ? 'month' : 'week'}</div>
+          <BarChart values={buckets.map((b) => (b.n ? b.mins / b.n : 0))} labels={buckets.map((b) => b.label)} format={(n) => String(Math.round(n))} integer />
         </div>
       </section>
 

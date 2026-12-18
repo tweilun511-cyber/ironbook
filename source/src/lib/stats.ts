@@ -202,3 +202,30 @@ export function formatSet(s: Pick<WorkoutSet, 'weight' | 'reps' | 'rir'>, ex: Ex
   }
   return `${s.weight ?? 0} kg × ${s.reps ?? 0}${rir}`;
 }
+
+/**
+ * Direct working sets: completed, non-warm-up sets counted once for each of the
+ * exercise's primary muscles. `days` = distinct training days that muscle got direct work.
+ */
+export function directSetsByMuscle(workouts: Workout[], from: number, to: number, exMap: Map<string, Exercise>): Map<Muscle, { sets: number; days: number }> {
+  const sets = new Map<Muscle, number>();
+  const days = new Map<Muscle, Set<number>>();
+  for (const w of workouts) {
+    if (w.startedAt < from || w.startedAt >= to) continue;
+    const day = new Date(w.startedAt).setHours(0, 0, 0, 0);
+    for (const we of w.exercises) {
+      const ex = exMap.get(we.exerciseId);
+      if (!ex) continue;
+      const n = we.sets.filter((s) => s.done && s.type !== 'warmup').length;
+      if (!n) continue;
+      for (const m of ex.primary) {
+        sets.set(m, (sets.get(m) ?? 0) + n);
+        if (!days.has(m)) days.set(m, new Set());
+        days.get(m)!.add(day);
+      }
+    }
+  }
+  const out = new Map<Muscle, { sets: number; days: number }>();
+  sets.forEach((v, k) => out.set(k, { sets: v, days: days.get(k)?.size ?? 0 }));
+  return out;
+}

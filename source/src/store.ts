@@ -1,12 +1,13 @@
 import { create } from 'zustand';
 import { useMemo } from 'react';
-import type { AppData, Exercise, RestTimer, Settings, Template, Workout, WorkoutExercise, WorkoutSet } from './types';
-import { SEED_EXERCISES } from './data/exercises';
+import type { AppData, CheckIn, Exercise, Program, RestTimer, Settings, Template, Workout, WorkoutExercise, WorkoutSet } from './types';
+import { MUSCLE_UPDATES, SEED_EXERCISES } from './data/exercises';
+import { ORIGINAL_PROGRAM_ID, WNBF_PROGRAM_ID, originalProgram, wnbfProgram, wnbfTemplates } from './data/programs';
 import { seedTemplates } from './data/templates';
 import { repo } from './storage/repository';
 import { deepClone, uid } from './lib/util';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultRestSec: 120,
@@ -18,15 +19,52 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export function freshData(): AppData {
-  return {
+  return applySeeds({
     schemaVersion: SCHEMA_VERSION,
     exercises: SEED_EXERCISES.map((e) => ({ ...e })),
     templates: seedTemplates(),
+    programs: [],
+    activeProgramId: null,
+    checkIns: [],
+    seeds: [],
     workouts: [],
     active: null,
     settings: { ...DEFAULT_SETTINGS },
     deleted: [],
-  };
+  });
+}
+
+/**
+ * One-time, additive upgrades. Each runs once per device (tracked in data.seeds)
+ * and never touches workouts, so history and PRs are preserved.
+ */
+function applySeeds(d: AppData): AppData {
+  const seeds = new Set(d.seeds);
+  let programs = [...d.programs];
+  let templates = [...d.templates];
+  let active = d.activeProgramId;
+
+  // v2: wrap the pre-existing routines in a programme so nothing is lost.
+  if (!seeds.has('original-program')) {
+    const legacy = templates.filter((t) => !t.programId);
+    if (legacy.length && !programs.some((p) => p.id === ORIGINAL_PROGRAM_ID)) {
+      programs.push(originalProgram(legacy));
+      templates = templates.map((t) => (t.programId ? t : { ...t, programId: ORIGINAL_PROGRAM_ID }));
+      active = active ?? ORIGINAL_PROGRAM_ID;
+    }
+    seeds.add('original-program');
+  }
+
+  // v2: WNBF 2027 programme, made active.
+  if (!seeds.has('wnbf2027')) {
+    const have = new Set(templates.map((t) => t.id));
+    templates = [...templates, ...wnbfTemplates().filter((t) => !have.has(t.id))];
+    if (!programs.some((p) => p.id === WNBF_PROGRAM_ID)) programs.push(wnbfProgram());
+    active = WNBF_PROGRAM_ID;
+    seeds.add('wnbf2027');
+  }
+
+  return { ...d, programs, templates, activeProgramId: active, seeds: [...seeds] };
 }
 
 /** Validate + upgrade any loaded/imported blob into current AppData. */
@@ -38,16 +76,25 @@ export function normalize(raw: unknown): AppData {
   }
   // Ensure seed exercises exist (new library entries in future versions get added).
   const byId = new Map(r.exercises.map((e) => [e.id, e]));
-  for (const s of SEED_EXERCISES) if (!byId.has(s.id)) byId.set(s.id, { ...s });
-  return {
+  for (const s of SEED_EXERCISES) {
+    const cur = byId.get(s.id);
+    if (!cur) byId.set(s.id, { ...s });
+    // Refresh muscle mapping of untouched seed exercises (e.g. incline presses → Upper Chest).
+    else if (MUSCLE_UPDATES.includes(s.id) && !cur.updatedAt) byId.set(s.id, { ...cur, primary: s.primary, secondary: s.secondary });
+  }
+  return applySeeds({
     schemaVersion: SCHEMA_VERSION,
     exercises: [...byId.values()],
     templates: r.templates,
+    programs: Array.isArray(r.programs) ? r.programs : [],
+    activeProgramId: r.activeProgramId ?? null,
+    checkIns: Array.isArray(r.checkIns) ? r.checkIns : [],
+    seeds: Array.isArray(r.seeds) ? r.seeds : [],
     workouts: r.workouts.filter((w) => w && w.id && Array.isArray(w.exercises)),
     active: r.active ?? null,
     settings: { ...DEFAULT_SETTINGS, ...(r.settings ?? {}) },
     deleted: r.deleted ?? [],
-  };
+  });
 }
 
 function newSet(type: WorkoutSet['type'] = 'normal'): WorkoutSet {
@@ -73,6 +120,10 @@ export function workoutFromTemplate(t: Template | null): Workout {
       restSec: te.restSec,
       repMin: te.repMin,
       repMax: te.repMax,
+      kind: te.kind,
+      rirMin: te.rirMin,
+      rirMax: te.rirMax,
+      alternatives: te.alternatives,
       sets: [
         ...Array.from({ length: te.warmups }, () => newSet('warmup')),
         ...Array.from({ length: te.sets }, () => newSet('normal')),
@@ -115,6 +166,11 @@ interface Store {
   updateActive(fn: (w: Workout) => void): void;
   finishActive(): Workout | null;
   discardActive(): void;
+
+  upsertProgram(p: Program): void;
+  deleteProgram(id: string): void;
+  setActiveProgram(id: string | null): void;
+  upsertCheckIn(c: CheckIn): void;
 
   upsertWorkout(w: Workout): void;
   deleteWorkout(id: string): void;
@@ -187,7 +243,43 @@ export const useStore = create<Store>((set, get) => {
     },
 
     deleteTemplate(id) {
-      touch((d) => { d.templates = d.templates.filter((t) => t.id !== id); tomb(d, id); });
+      touch((d) => {
+        d.templates = d.templates.filter((t) => t.id !== id);
+        d.programs = d.programs.map((p) => (p.templateIds.includes(id) || p.schedule.includes(id)
+          ? { ...p, templateIds: p.templateIds.filter((x) => x !== id), schedule: p.schedule.map((x) => (x === id ? null : x)), updatedAt: Date.now() }
+          : p));
+        tomb(d, id);
+      });
+    },
+
+    upsertProgram(p) {
+      touch((d) => {
+        const pp = { ...p, updatedAt: Date.now() };
+        const i = d.programs.findIndex((x) => x.id === p.id);
+        d.programs = i >= 0 ? d.programs.map((x, j) => (j === i ? pp : x)) : [...d.programs, pp];
+      });
+    },
+
+    deleteProgram(id) {
+      touch((d) => {
+        // Routines stay (and keep their history); they just lose their programme.
+        d.programs = d.programs.filter((p) => p.id !== id);
+        d.templates = d.templates.map((t) => (t.programId === id ? { ...t, programId: undefined } : t));
+        if (d.activeProgramId === id) d.activeProgramId = null;
+        tomb(d, id);
+      });
+    },
+
+    setActiveProgram(id) {
+      touch((d) => { d.activeProgramId = id; });
+    },
+
+    upsertCheckIn(c) {
+      touch((d) => {
+        const cc = { ...c, updatedAt: Date.now() };
+        const i = d.checkIns.findIndex((x) => x.weekStart === c.weekStart);
+        d.checkIns = i >= 0 ? d.checkIns.map((x, j) => (j === i ? cc : x)) : [...d.checkIns, cc];
+      });
     },
 
     duplicateTemplate(id) {
@@ -198,6 +290,15 @@ export const useStore = create<Store>((set, get) => {
       };
       copy.exercises = copy.exercises.map((e) => ({ ...e, uid: uid() }));
       get().upsertTemplate(copy);
+      if (t.programId) {
+        const p = get().data.programs.find((x) => x.id === t.programId);
+        if (p) {
+          const i = p.templateIds.indexOf(t.id);
+          const ids = [...p.templateIds];
+          ids.splice(i + 1, 0, copy.id);
+          get().upsertProgram({ ...p, templateIds: ids });
+        }
+      }
       return copy.id;
     },
 
